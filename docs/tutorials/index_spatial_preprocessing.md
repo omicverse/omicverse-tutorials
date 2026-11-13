@@ -15,4 +15,5 @@ Tutorials for spatial transcriptomics data preprocessing.
 ../Tutorials-space/t_staligner
 ../Tutorials-space/t_cell_matching
 ../Tutorials-space/t_nuclei_cilia_zstack
+../Tutorials-space/t_lineage_tracking
 ```
