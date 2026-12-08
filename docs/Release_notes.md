@@ -1912,7 +1912,116 @@ umap-learn / scanpy use.
 - OpenClaw, MCP server and J.A.R.V.I.S. documentation moved to
   [OmicClaw](https://github.com/omicverse/omicclaw) (#1057).
 
-### Documentation note: foundation-model tutorials on the `ov.llm` model objects
+## v 2.5.0
+
+omicverse gets its own deep generative models (`ov.vi`, no scvi-tools) and graph
+embeddings (`ov.ge`, SIMBA without simba/simba_pbg), both trained directly on
+disk-backed AnnDataOOM and Dask data; every limma moderated t now comes from
+pylimma; and several new analysis modules land in `ov.tl`, `ov.space` and
+`ov.genetics`.
+
+### Breaking changes
+- `ov.llm.SCLLMManager` is removed: create foundation models with
+  `ov.llm.ModelFactory.create_model(model_type, model_path, device)` and call
+  the returned model object (`annotate_cells(adata)` →
+  `model.predict(adata, task="annotation")`; `get_embeddings`, `fine_tune`,
+  `integrate`, … keep their names) (#1118).
+- `ov.metabol.differential(method="limma")` and `ov.protein.de(method="limma")`
+  now give limma's eBayes results (see below); their p-values change (#1128).
+- Requires `python-limma>=0.1.2`; the protein extra requires `pydeqms>=0.2.0`
+  (#1129).
+
+### `ov.vi` — scVI-family models without scvi-tools
+- Native PyTorch `ov.vi.SCVI`, `SCANVI`, `TOTALVI` that train directly on
+  in-memory AnnData, AnnDataOOM (`ov.read(path, storage='disk')`, pread-based
+  block shuffle, no HDF5 locks) and Dask-backed AnnData; multi-GPU via
+  `train(devices=[...])` or torchrun. On an H100: SCVI 52 s vs 337 s
+  (scvi-tools 1.5.2) on 50k cells with equal validation ELBO; the full SEA-AD
+  atlas (1.38M cells) trains from disk at ~18 s/epoch with 2.9 GB peak RSS.
+  `ov.single.batch_correction(methods='scVI' | 'scANVI' | 'totalVI')` now runs
+  on `ov.vi` (#1074).
+- Native ports of DRVI (#1082), ResolVI (#1083), MrVI (#1085), Decipher
+  (#1086) and SysVI (#1087; also `batch_correction(methods='sysVI')`), each
+  validated against the reference implementation on real data (details in
+  `benchmarks/vi/results_*.md`); they replace the closed scvi-tools adapter PRs
+  #1009/#1011/#1013/#1014/#1015, whose author is credited.
+- DDP verified on 2× H100; Dask(cupy) crash on rank > 0 fixed (#1081).
+- Fixes found while writing tutorials: ResolVI background-proportion floor
+  (#1089), MrVI differential abundance mask (#1090), DRVI non-contiguous
+  dimensions (#1091), Decipher gene patterns along a rotated trajectory
+  (#1092).
+- Helpers: `ov.vi.plot_history`, `integration_metrics`, `MemoryMonitor`,
+  `plot_dimension_heatmap`, `plot_sample_distances`, `sample_distance_ratio`;
+  loaders `ov.datasets.cite_seq()` (10x PBMC CITE-seq, #1075) and
+  `ov.datasets.baron_pancreas_human_mouse()` (#1088).
+
+### `ov.ge` — graph embeddings; SIMBA without simba / simba_pbg
+- New `omicverse/ge/` (HeteroGraph, KGE module, row-wise Adagrad, trainer,
+  `BaseGraphModel`) with a native PyTorch-BigGraph-style SIMBA.
+  `ov.single.pySIMBA` keeps its API but no longer needs `pip install simba
+  simba_pbg` (the PyPI name `simba` is an unrelated package and `simba_pbg` is
+  not on PyPI). Graphs are bit-identical to simba 1.2's; held-out MRR, cell-type
+  ARI/NMI and integration metrics match within seed spread (#1094).
+
+### limma via pylimma
+- `ov.metabol.differential(method="limma")` called a hand-written eBayes
+  that mis-estimated the prior (moderated t shrunk, p-values too
+  conservative: 5 vs limma's 30 null p < 0.05 in the #1127 reproduction); it
+  now calls `pylimma.lm_fit` + `pylimma.ebayes` (#1127, #1128).
+- `ov.protein.de(method="limma")` uses pylimma instead of pydeqms' vendored
+  eBayes; pydeqms 0.2.0 itself now uses pylimma (#1128, #1129).
+- python-limma 0.1.2 matches R limma ≥ 3.62 with missing values too
+  (unequal-df prior, NA for non-estimable coefficients, df.residual = 0)
+  (#1129).
+- BH adjustment in `ov.metabol` / `ov.protein` skips NaN p-values instead of
+  returning an all-NaN column.
+
+### AnnDataOOM (#1113)
+- `ov.pp.pacmap` / `ov.pp.localmap` no longer read the matrix into memory on
+  disk-backed data and reuse an existing `obsp['distances']` kNN
+  (`reuse_neighbors=True`); thread defaults follow `OMP_NUM_THREADS`, CPU
+  affinity, cgroup quotas and the Slurm allocation;
+  `ov.read(storage='disk')`'s sortedness pre-flight reads three contiguous
+  windows and can be skipped with `check_sorted=False` (#1117).
+
+### New analysis modules
+- `ov.space.track`: time-lapse segmentation, tracking and lineage
+  reconstruction (global flow tracker, mitosis detection, tree repair);
+  `ov.genetics` pedigree haplotypes and offspring-outcome probabilities;
+  `ov.tl` stained-smear morphometry and smear predictors (#1097).
+- `ov.tl`: clinical record error audit and meta-analysis effect extraction
+  (#1077, #1104); species distribution prediction `sdm_*` (#1078);
+  small-area estimation (multivariate Fay–Herriot, CV-CRPS calibration,
+  benchmarking) (#1107); multi-study transport of causal-mediation
+  functionals `mediation_transport` (#1126); `channel_qc_table` /
+  `trait_determinants` refinements (#1110).
+- `ov.space.seg`: tiled three-view 3-D instance segmentation (#1079);
+  `ov.space.CMAP` single-cell-to-spatial mapping (#1073, #1076).
+- `ov.single`: pertpy guide assignment / Mixscape / distances (#1016),
+  pyLemur (#1010), moscot temporal and spatial transport (#1008); `ov.space`
+  Novae spatial domains (#1012); SPLIT / CytoTRACE fixes (#1043).
+- `ov.utils` provenance: `validated_defaults` records and warns on unexplained
+  overrides of validated defaults; validated-output ledger and
+  `check_deliverable` (#1112, #1115).
+
+### Fixes
+- `ScFoundationModel.integrate()` (was defined on `LinearProbingClassifier` and
+  could not run) (#1123).
+- gsMap spatial LDSC is resumable (#1080); copykat via pycopykat 0.2 with R's
+  prediction columns (#1072); analytics endpoint moved to omicverse.org
+  (#1099); CI: the opencv-only track test is skipped without opencv and a gloo
+  teardown abort after DDP no longer fails the run (#1103).
+
+### Documentation
+- New tutorials: `t_vi` (ov.vi in memory / on disk / GPU), scVI / scANVI /
+  totalVI zoo notebooks on ov.vi, SysVI, DRVI, MrVI (new *Sample-level cohort
+  analysis* section), Decipher, ResolVI, and `t_simba` on `ov.ge`.
+- Every tutorial is reachable from the navigation; superseded notebooks are
+  archived (`ARCHIVED.md`) and a toctree check runs on every PR.
+- Foundation-model section rewritten for `ov.llm.ModelFactory` (see the note
+  below).
+
+#### Note: foundation-model tutorials on the `ov.llm` model objects
 
 Entries above that mention `SCLLMManager` or the `ov.fm` namespace describe what
 was current at the time. Both are now removed from omicverse: foundation models
