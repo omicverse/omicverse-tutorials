@@ -1,14 +1,5 @@
 # Sample-level cell-state distributions with scSLIDE
 
-:::{warning}
-This tutorial describes the adapter proposed in
-[OmicVerse PR #1098](https://github.com/omicverse/omicverse/pull/1098), with this
-guide tracked in [tutorial PR #145](https://github.com/omicverse/omicverse-tutorials/pull/145).
-The real-backend comparison and fresh-kernel notebook execution have passed with
-the exact reviewed wheel, which is now publicly installable. The OmicVerse adapter
-still awaits upstream merge; an installed OmicVerse release may not include this API.
-:::
-
 scSLIDE represents each **sample** through its distribution of cells near
 landmarks in a cell-state/phenotype-aware representation. It is not RNA velocity,
 and its sample embedding is not a replacement for a cell-level AnnData embedding.
@@ -17,24 +8,33 @@ copying or changing its numerical algorithms.
 
 ## Installation and availability
 
-Use an OmicVerse development checkout containing `ov.single.scslide`. The
-independent backend is available from the public
-[scSLIDE-py repository](https://github.com/LCGaoZzz/scSLIDE-py).
-In a Python 3.11 environment, install the exact reviewed wheel with its `[anndata]`
-extra and verified constraints. No GitHub authentication or PyPI release is required:
+This tutorial requires an OmicVerse release that provides `ov.single.scslide`
+and the optional Scanpy dependency for the example preprocessing. OmicVerse
+2.5.0 does not provide this API. The minimum supported OmicVerse version must be
+specified when a compatible release becomes available.
+
+Use a fresh Python 3.11 environment with a compatible OmicVerse installation
+(including its `[scanpy]` extra). Install the independent
+[scSLIDE-py backend](https://github.com/LCGaoZzz/scSLIDE-py) from its versioned
+wheel with the `[anndata]` extra and pinned constraints:
 
 ```bash
 python -m pip install --constraint "https://raw.githubusercontent.com/LCGaoZzz/scSLIDE-py/57605d55054a3c26b0d30721f696ef67eab1809d/constraints/verified-primary-py311.txt" \
   "scslide-py[anndata] @ https://raw.githubusercontent.com/LCGaoZzz/scSLIDE-py/57605d55054a3c26b0d30721f696ef67eab1809d/artifacts/scslide_py-0.3.3-py3-none-any.whl#sha256=02043e3c1215320beca93c9ce58645f4fdebf29796dbbdc30d7ce00a580aacbd"
 ```
 
-Both public artifact downloads have been checked against their complete SHA256
-values; see the [publication receipt](https://github.com/LCGaoZzz/scSLIDE-py/blob/main/docs/PUBLICATION.md).
+The command pins backend version 0.3.3 and its SHA256 for reproducible installation.
+Before running the notebook, check that the installed OmicVerse exposes the adapter:
 
-The audited backend candidate is version 0.3.3, wheel SHA256
-`02043e3c1215320beca93c9ce58645f4fdebf29796dbbdc30d7ce00a580aacbd`.
-Historical private candidates used the same version string, so it is not enough
-to check only `0.3.3` when reproducing that audit.
+```python
+import omicverse as ov
+
+print("omicverse", ov.__version__)
+if not callable(getattr(ov.single, "scslide", None)):
+    raise RuntimeError("Install an OmicVerse release that provides ov.single.scslide.")
+```
+
+Use a clean installation rather than mixing source checkouts and installed packages.
 
 The initial adapter targets in-memory NumPy/CSR/CSC AnnData. It does not claim
 backed, Dask, GPU or full standalone-backend coverage. It copies the input object;
@@ -90,9 +90,42 @@ square `.obsp` slot.
 
 ## Reading, plotting and saving
 
+In this synthetic example DC2 and DC3 have negligible variation. Instead of a
+degenerate DC1/DC2 scatter, plot DC1 against the observed numeric response.
+This is a diagnostic using one diffusion coordinate and one response variable,
+not a two-dimensional diffusion embedding. For real cohorts, inspect component
+variation and the response scale before choosing a visualization.
+
 ```python
-import scanpy as sc
-sc.pl.embedding(sample_adata, basis="scslide_diffmap", color="condition", size=100)
+import numpy as np
+import matplotlib.pyplot as plt
+from matplotlib.ticker import MaxNLocator
+
+# DC2 and DC3 carry no useful variation in this simple synthetic example.
+# Use a plotting-only copy; retain the original diffusion coordinates.
+dc1 = sample_adata.obsm["X_scslide_diffmap"][:, 0]
+response = sample_adata.obs["condition"].to_numpy(dtype=float)
+assert np.isfinite(dc1).all() and np.ptp(dc1) > 1e-8
+assert np.isfinite(response).all() and np.ptp(response) > 0
+
+plot_adata = sample_adata.copy()
+plot_adata.obsm["X_dc1_response"] = np.column_stack([dc1, response])
+ax = ov.pl.embedding(
+    plot_adata, basis="X_dc1_response", size=100, marker="o",
+    frameon=True, show=False, title="Sample-level DC1 vs. response",
+)
+ax.set_xlabel("Diffusion component 1 (DC1)")
+ax.set_ylabel("Simulated response")
+# Embedding plots hide ticks by default; restore numeric scales for this diagnostic.
+ax.xaxis.set_major_locator(MaxNLocator(nbins=5))
+ax.yaxis.set_major_locator(MaxNLocator(nbins=6, integer=True))
+ax.tick_params(bottom=True, left=True, labelbottom=True, labelleft=True)
+plt.show()
+```
+
+Save the original sample object and the native results, not the plotting-only copy:
+
+```python
 sample_adata.write_h5ad("scslide_samples.h5ad")
 result.diffusion.embeddings.to_csv("sample_diffusion_source_data.csv")
 result.sample_object.counts.to_csv("landmark_by_sample_counts.csv")
@@ -114,9 +147,10 @@ not exposed by this adapter. Optional descriptive DE can be requested explicitly
 native workflow parameters; choose real available covariates rather than silently
 assuming defaults apply to a new cohort.
 
-The wrapper must preserve the backend's counts and numerical outputs on identical
-inputs. Its integration test compares direct and wrapped calls. Contract unit tests
-use explicit test doubles and are not evidence for R parity or biological correctness.
+This example illustrates sample-level representation and export only. It does
+not fit a principal curve or run differential expression. A cohort-specific
+analysis should explicitly define the trajectory orientation, cell type and
+covariates before requesting descriptive differential expression.
 
 ## Executable notebook
 
@@ -132,5 +166,5 @@ t_scslide_example
 - Author workflow: <https://satijalab.org/seurat/articles/scslide_vignette>
 - Independent Python backend: <https://github.com/LCGaoZzz/scSLIDE-py>
 
-The Python adapter is a community contribution, not a claim of endorsement by the
-original authors or of a universal speed/FDR advantage.
+The Python backend is an independent implementation. Its use does not imply
+endorsement by the original authors or a universal speed or FDR advantage.
